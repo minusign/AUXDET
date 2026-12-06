@@ -30,5 +30,5 @@ resume = False
 work_dir = './work_dirs/auxdet_quality_seed42_12e'
 default_hooks = dict(
     checkpoint=dict(interval=1, max_keep_ckpts=2,
-                    save_best='pascal_voc/AP50', rule='greater'))
+                    save_best='pascal_voc/mAP', rule='greater'))
 log_processor = dict(num_digits=8)

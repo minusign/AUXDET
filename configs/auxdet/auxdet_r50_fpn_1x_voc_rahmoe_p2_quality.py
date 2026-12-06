@@ -19,6 +19,7 @@ model = dict(
     neck=dict(
         heatmap_enabled=False,
         heatmap_gate_enabled=False,
+        rahmoe_eval_bypass=False,
         rahmoe_cfg=dict(
             metadata_conditioning_type='visual')))
 
@@ -35,5 +36,5 @@ resume = False
 work_dir = './work_dirs/auxdet_rahmoe_p2_quality_seed42_12e'
 default_hooks = dict(
     checkpoint=dict(interval=1, max_keep_ckpts=2,
-                    save_best='pascal_voc/AP50', rule='greater'))
+                    save_best='pascal_voc/mAP', rule='greater'))
 log_processor = dict(num_digits=8)

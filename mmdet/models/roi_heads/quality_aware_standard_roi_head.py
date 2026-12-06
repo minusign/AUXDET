@@ -74,8 +74,9 @@ class QualityAwareStandardRoIHead(StandardRoIHead):
         independent.  The bias is logit(0.95), so the first forward pass does
         not attenuate normal classification scores by q=0.5.
         """
+        already_initialized = self.is_init
         super().init_weights()
-        if self.quality_head is not None:
+        if not already_initialized and self.quality_head is not None:
             final = self.quality_head[-1]
             nn.init.zeros_(final.weight)
             nn.init.constant_(final.bias, math.log(0.95 / 0.05))
@@ -98,6 +99,14 @@ class QualityAwareStandardRoIHead(StandardRoIHead):
         xyxy coordinates.  Degenerate/non-finite boxes produce a finite zero
         target.
         """
+        # Cast before coordinate arithmetic: even a 1024x1024 area overflows
+        # FP16. Record validity before sanitizing to avoid turning NaN/Inf
+        # coordinates into apparently valid boxes at the origin.
+        boxes1, boxes2 = boxes1.float(), boxes2.float()
+        valid = (torch.isfinite(boxes1).all(dim=1)
+                 & torch.isfinite(boxes2).all(dim=1)
+                 & (boxes1[:, 2:] > boxes1[:, :2]).all(dim=1)
+                 & (boxes2[:, 2:] > boxes2[:, :2]).all(dim=1))
         boxes1 = torch.nan_to_num(boxes1, nan=0.0, posinf=0.0, neginf=0.0)
         boxes2 = torch.nan_to_num(boxes2, nan=0.0, posinf=0.0, neginf=0.0)
         lt = torch.maximum(boxes1[:, :2], boxes2[:, :2])
@@ -111,9 +120,11 @@ class QualityAwareStandardRoIHead(StandardRoIHead):
                  (boxes2[:, 3] - boxes2[:, 1] + extra).clamp(min=0))
         union = (area1 + area2 - inter).clamp(min=torch.finfo(
             boxes1.dtype).eps)
-        return torch.nan_to_num(inter / union, nan=0.0, posinf=0.0,
-                                neginf=0.0).clamp(0.0, 1.0)
+        iou = torch.nan_to_num(inter / union, nan=0.0, posinf=0.0,
+                               neginf=0.0).clamp(0.0, 1.0)
+        return torch.where(valid, iou, torch.zeros_like(iou))
 
+    @torch.no_grad()
     def _quality_targets(self, bbox_pred: Optional[Tensor],
                          sampling_results: List[SamplingResult]) -> Tuple[
                              Tensor, Tensor, Tensor]:
@@ -153,12 +164,18 @@ class QualityAwareStandardRoIHead(StandardRoIHead):
                         num_pos, self.bbox_head.num_classes, reg_dim)
                     pos_pred = pos_pred[
                         torch.arange(num_pos, device=pos_pred.device), labels]
+                # Decode and IoU must run in FP32, not merely cast their
+                # result. Keep the existing un-clipped training target:
+                # SamplingResult has no per-image img_shape information.
+                valid_delta = torch.isfinite(pos_pred).all(dim=1)
                 pred_boxes = self.bbox_head.bbox_coder.decode(
-                    result.pos_priors, pos_pred).detach()
-                gt_boxes = result.pos_gt_bboxes.detach().to(pred_boxes)
-                targets[offset:offset + num_pos] = self._aligned_iou(
+                    result.pos_priors.float(), pos_pred.float())
+                gt_boxes = result.pos_gt_bboxes.float().to(pred_boxes.device)
+                iou = self._aligned_iou(
                     pred_boxes, gt_boxes,
-                    self.quality_iou_legacy_coordinate).to(targets)
+                    self.quality_iou_legacy_coordinate)
+                targets[offset:offset + num_pos] = torch.where(
+                    valid_delta, iou, torch.zeros_like(iou))
             if num_neg:
                 negative[offset + num_pos:offset + num_pos + num_neg] = True
             offset += num_pos + num_neg
