@@ -757,7 +757,7 @@ def make_tables(archive,summaries,metrics,complexity,selected):
         elif role.startswith('routing_') or role.startswith('branch_'):
             file=optional_path(archive,source,'routing_ablation.csv' if role.startswith('routing_') else 'branch_ablation.csv')
             if file:
-                for row in archive.csv(file,sha): ablation.append(dict(experiment=role,source=str(file),**row))
+                for row in archive.csv(file,sha): ablation.append(dict(row, source_experiment=row.get("experiment", ""), experiment=role, source=str(file)))
         elif role=='moe_bypass':
             official=s.get('official_metrics',{})
             ap=s.get('AP50_unrounded',official.get('pascal_voc/mAP'))
