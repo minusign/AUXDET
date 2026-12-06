@@ -1,4 +1,5 @@
 """Synthetic tests: no dataset, checkpoint or network download required."""
+import ast
 import importlib.util
 from pathlib import Path
 
@@ -12,6 +13,69 @@ from tools.analysis_tools.analyze_rahmoe_routing import (
 
 def meta(img_shape=(8, 8), scale=(1., 1.)):
     return dict(img_shape=img_shape, scale_factor=scale)
+
+
+def test_analysis_call_uses_real_detector_forward_and_predict_interfaces():
+    pytest.importorskip('torch')
+    from mmdet.models.detectors.base import BaseDetector
+    from mmdet.models.detectors.two_stage import TwoStageDetector
+
+    # Execute the call from the analysis source, so reintroducing an unsupported
+    # keyword fails against the real methods rather than a permissive mock.
+    path = (Path(__file__).resolve().parents[2]
+            / 'tools/analysis_tools/analyze_rahmoe_routing.py')
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    run = next(node for node in tree.body
+               if isinstance(node, ast.FunctionDef) and node.name == 'run')
+    calls = [node for node in ast.walk(run)
+             if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == 'model']
+    assert len(calls) == 1
+    expression = compile(ast.Expression(body=calls[0]), str(path), 'eval')
+    processed = dict(inputs=object(), data_samples=[{}])
+    features, proposals, predictions = object(), object(), object()
+    stages = []
+
+    class RPN:
+        def predict(self, x, samples, rescale=False):
+            assert x is features and samples is processed['data_samples']
+            assert rescale is False
+            stages.append('rpn')
+            return proposals
+
+    class RoI:
+        def predict(self, x, rpn_results, samples, rescale=True):
+            assert x is features and rpn_results is proposals
+            assert samples is processed['data_samples']
+            assert rescale is True  # Final predictions retain original coordinates.
+            stages.append('roi')
+            return predictions
+
+    class Detector:
+        __call__ = BaseDetector.forward
+        predict = TwoStageDetector.predict
+        with_bbox = True
+        rpn_head = RPN()
+        roi_head = RoI()
+
+        def extract_feat(self, inputs, samples):
+            assert inputs is processed['inputs']
+            assert samples is processed['data_samples']
+            stages.append('features')
+            return features
+
+        def add_pred_to_datasample(self, samples, results):
+            assert samples is processed['data_samples'] and results is predictions
+            stages.append('attach')
+            return samples
+
+    model = Detector()
+    result = eval(expression, {'model': model, 'processed': processed})
+    assert result is processed['data_samples']
+    assert stages == ['features', 'rpn', 'roi', 'attach']
+    with pytest.raises(TypeError, match='rescale'):
+        model(**processed, mode='predict', rescale=True)
+    assert stages == ['features', 'rpn', 'roi', 'attach']
 
 
 def test_original_to_resized_masks_and_padding():

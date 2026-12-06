@@ -444,7 +444,7 @@ def run(args, output):
         with RoutingHook(moe, args.mode) as hook, torch.inference_mode():
             for raw in loader:
                 processed = model.data_preprocessor(raw, training=False)
-                samples = model(**processed, mode='predict', rescale=True)
+                samples = model(**processed, mode='predict')
                 gates, logits = hook.pop()
                 batches += 1
                 if gates.shape[0] != len(samples):
