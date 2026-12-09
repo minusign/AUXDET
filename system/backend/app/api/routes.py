@@ -12,15 +12,24 @@ from app.schemas import (BandType, DetectResponse, HealthResponse,
 router = APIRouter(prefix="/api")
 
 
-@router.get("/health", response_model=HealthResponse)
-def health() -> HealthResponse:
-    return HealthResponse()
+@router.get("/health", response_model=HealthResponse, response_model_exclude_none=True)
+def health(request: Request) -> HealthResponse:
+    detector = request.app.state.detector
+    if request.app.state.settings.detector_backend == 'mock':
+        return HealthResponse()
+    gpu = detector.gpu_available()
+    return HealthResponse(mode='auxdet', real_inference_available=gpu and detector.loaded_model is not None,
+                          gpu_available=gpu, loaded_model=detector.loaded_model)
 
 
-@router.get("/models", response_model=List[ModelOption])
-def models() -> List[ModelOption]:
-    return [ModelOption(id="baseline", name="原始 AuxDet"),
-            ModelOption(id="improved", name="改进 AuxDet")]
+@router.get("/models", response_model=List[ModelOption], response_model_exclude_none=True)
+def models(request: Request) -> List[ModelOption]:
+    detector = request.app.state.detector
+    real = request.app.state.settings.detector_backend == 'auxdet'
+    return [ModelOption(id=key, name=name,
+                        real_model_loaded=real and detector.loaded_model == key,
+                        files_available=detector.files_available(key) if real else None)
+            for key, name in [('baseline', '原始 AuxDet'), ('improved', '改进 AuxDet')]]
 
 
 @router.post("/detect", response_model=DetectResponse)
@@ -61,10 +70,15 @@ def detect(request: Request, image: UploadFile = File(...),
             Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise HTTPException(400, "文件不是有效图像，或图像内容已损坏")
     try:
-        detections = request.app.state.detector.detect(decoded, model, view, band_type)
+        try:
+            detections = request.app.state.detector.detect(decoded, model, view, band_type)
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
     finally:
         decoded.close()
-    return DetectResponse(model=model, view=view, band_type=band_type,
+    mode = settings.detector_backend
+    return DetectResponse(mode=mode, message='模拟检测结果，非真实模型推理' if mode == 'mock' else '真实模型推理结果',
+                          model=model, view=view, band_type=band_type,
                           image_width=width, image_height=height,
                           target_count=len(detections),
                           max_score=max((d.score for d in detections), default=None),

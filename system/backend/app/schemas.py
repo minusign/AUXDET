@@ -10,14 +10,17 @@ BandType = Literal["LWIR", "NIR", "SWIR"]
 
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
-    mode: Literal["mock"] = "mock"
+    mode: Literal["mock", "auxdet"] = "mock"
     real_inference_available: bool = False
+    gpu_available: Optional[bool] = None
+    loaded_model: Optional[ModelId] = None
 
 
 class ModelOption(BaseModel):
     id: ModelId
     name: str
     real_model_loaded: bool = False
+    files_available: Optional[bool] = None
 
 
 class Detection(BaseModel):
@@ -27,7 +30,7 @@ class Detection(BaseModel):
 
 
 class DetectResponse(BaseModel):
-    mode: Literal["mock"] = "mock"
+    mode: Literal["mock", "auxdet"] = "mock"
     message: str = "模拟检测结果，非真实模型推理"
     model: ModelId
     view: View

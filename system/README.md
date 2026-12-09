@@ -1,6 +1,6 @@
-# AuxDet 检测系统 · S01
+# AuxDet 检测系统 · S02
 
-基于元数据融合的红外小目标检测系统。本阶段提供 Vue 3 页面、FastAPI 接口和后端模拟检测，用于验证前后端通信，**没有加载或执行真实 AuxDet 模型**。
+基于元数据融合的红外小目标检测系统。支持模拟模式和真实模型按需加载适配代码。**真实模型尚未在 WSL 验证，也未在 Mac 加载或推理。**
 
 ## 目录
 
@@ -13,8 +13,9 @@ system/
 │   │   ├── schemas.py              # API 输入输出契约
 │   │   ├── api/routes.py           # 三个 API
 │   │   └── detectors/
-│   │       ├── base.py             # 后续真实检测器接入接口
-│   │       └── mock_detector.py    # 确定性模拟结果
+│   │       ├── base.py             # 检测器接口
+│   │       ├── mock_detector.py    # 确定性模拟结果
+│   │       └── auxdet_detector.py  # 真实模型适配器
 │   ├── tests/test_api.py
 │   ├── requirements.txt            # 固定版本的运行依赖
 │   ├── requirements-dev.txt        # 测试依赖
@@ -33,7 +34,9 @@ system/
 │   ├── package.json
 │   ├── package-lock.json
 │   └── vite.config.js
-├── docs/S01-validation.md
+├── scripts/smoke_test_auxdet.py
+├── docs/S01-validation.md         # S01 历史验收记录
+├── docs/S02-validation.md         # WSL 操作与待验证事项
 ├── .gitignore
 └── .env.example
 ```
@@ -95,8 +98,8 @@ npm run build
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| GET | `/api/health` | `status=ok, mode=mock, real_inference_available=false` |
-| GET | `/api/models` | baseline / improved；`real_model_loaded=false` |
+| GET | `/api/health` | 运行模式；真实模式下区分 GPU 可用性和已加载模型 |
+| GET | `/api/models` | baseline / improved；真实模式报告文件存在与实际加载状态 |
 | POST | `/api/detect` | multipart 文件上传与显式元数据校验 |
 
 `POST /api/detect` 字段：
@@ -159,14 +162,14 @@ python -m unittest discover -s tests -v
 - 默认改进模型；平台和波段必须选择。加载期间禁止重复提交，切换参数清除旧结果。断开后端会显示连接失败，模型列表可手动重试。
 - 检测记录为空；查询/查看/删除/分页未接数据库；下载按钮禁用。
 - 实验结果是用户提供的 WideIRSTD-Full 24 Epoch 离线数据，没有重新计算 AP50 或 Recall，也不提供单图 AP/准确率。
-- 未实现真实推理、数据库、登录、批量或视频检测、GPU 状态、生产部署；未连接 WSL 或算法服务器。
+- 真实推理适配代码已经编写，WSL 验证尚未执行；数据库、登录、批量或视频检测、生产部署未实现。
 - 当前前端构建有 >500 kB chunk 提示，构建成功；不影响本阶段开发联调。
 
-## 后续真实推理接入点（本阶段未实现）
+## 真实推理模式及 WSL 部署
 
-在 `backend/app/detectors/` 新增 `AuxDetDetector(Detector)`，实现 `detect(image, model, view, band_type) -> List[Detection]`，再于 `app/main.py` 的启动工厂中显式注册 `auxdet` 模式。真实算法仅在 WSL 的相应环境内加载；明确配置两套模型及权重路径，复用元数据与原图坐标契约，后续再校验正式检测流程。
+`AuxDetDetector` 按配置按需加载单个 checkpoint，切换时释放旧模型；互斥锁覆盖加载、切换与推理。原配置验证 pipeline 的图像读取替换为内存 BGR 输入，去除 GT 加载，保留 Resize 和 PackDetInputs；data_preprocessor 只执行一次。推理输出不额外缩放、筛选或融合 Quality 分数。详见 [S02 验证和 WSL 操作](docs/S02-validation.md)。
 
-**现在设置 `DETECTOR_BACKEND=auxdet` 或任何不支持的模式会启动失败，绝不自动返回模拟结果。** 真实推理接入、持久化和下载属于后续阶段，S01 在此停止。
+真实模式要求 `DETECTOR_BACKEND=auxdet`、`AUXDET_ROOT` 和可用的 CUDA 算法环境；缺少配置、权重、依赖或显存时会明确报错，绝不自动返回模拟结果。两套模型文件路径可以通过 `.env.example` 中的变量覆盖。健康检查的 `real_inference_available` 表示 GPU 可用且模型已加载，不代表实际预测已经验证。
 
 ## Git 与运行文件
 

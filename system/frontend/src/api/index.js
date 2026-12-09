@@ -1,9 +1,9 @@
 import axios from 'axios'
 import { reactive } from 'vue'
 
-const http = axios.create({ baseURL: '/api', timeout: 30000 })
+const http = axios.create({ baseURL: '/api', timeout: 180000 })
 
-export const backend = reactive({ status: 'checking', mode: null, realInference: false })
+export const backend = reactive({ status: 'checking', mode: null, realInference: false, gpuAvailable: null, loadedModel: null })
 
 export async function checkHealth() {
   try {
@@ -14,10 +14,14 @@ export async function checkHealth() {
     backend.status = 'connected'
     backend.mode = data.mode
     backend.realInference = data.real_inference_available
+    backend.gpuAvailable = data.gpu_available ?? null
+    backend.loadedModel = data.loaded_model ?? null
   } catch {
     backend.status = 'disconnected'
     backend.mode = null
     backend.realInference = false
+    backend.gpuAvailable = null
+    backend.loadedModel = null
   }
 }
 
@@ -37,8 +41,8 @@ export async function detectImage({ image, model, view, bandType }) {
 
 export function errorMessage(error) {
   if (!error.response) return '无法连接后端，请确认 FastAPI 已启动并检查网络连接。'
-  if (error.response.status >= 500) return '后端服务不可用，请确认 FastAPI 已启动后重试。'
   const detail = error.response.data?.detail
   if (Array.isArray(detail)) return '检测参数不完整或不合法，请检查模型、观测平台和红外波段。'
-  return typeof detail === 'string' ? detail : '检测请求失败，请稍后重试。'
+  if (typeof detail === 'string') return detail
+  return error.response.status >= 500 ? '后端服务不可用，请确认 FastAPI 已启动后重试。' : '检测请求失败，请稍后重试。'
 }

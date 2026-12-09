@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import DetectionPreview from '../components/DetectionPreview.vue'
-import { checkHealth, detectImage, errorMessage, getModels } from '../api'
+import { backend, checkHealth, detectImage, errorMessage, getModels } from '../api'
 
 const form = reactive({ model: 'improved', view: '', bandType: '' })
 const options = ref([])
@@ -69,15 +69,15 @@ async function submit() {
   result.value = null
   try {
     const response = await detectImage({ image: file.value, ...form })
-    if (response.mode !== 'mock' || !Array.isArray(response.detections)) {
-      throw new Error('本阶段只接受明确标注的模拟检测结果。')
+    if (!['mock', 'auxdet'].includes(response.mode) || !Array.isArray(response.detections)) {
+      throw new Error('检测结果的运行模式或格式无效。')
     }
     if (active) {
       result.value = response
-      ElMessage.success('模拟检测完成')
+      ElMessage.success(response.mode === 'mock' ? '模拟检测完成' : '真实模型检测完成')
     }
   } catch (e) {
-    if (active) error.value = e.message?.includes('本阶段') ? e.message : errorMessage(e)
+    if (active) error.value = e.message?.includes('格式无效') ? e.message : errorMessage(e)
   } finally {
     if (active) loading.value = false
     checkHealth()
@@ -88,7 +88,7 @@ onBeforeUnmount(() => { active = false; clearImage() })
 
 <template>
   <div class="page-heading"><h1>图像检测</h1><span>上传红外图像，选择观测平台与波段后开始检测</span></div>
-  <el-alert title="开发模拟模式：当前未加载真实 AuxDet 模型，检测框仅用于验证前后端流程。"
+  <el-alert v-if="backend.mode === 'mock'" title="开发模拟模式：当前未加载真实 AuxDet 模型，检测框仅用于验证前后端流程。"
             type="warning" show-icon :closable="false" class="section-gap" />
   <el-card shadow="never" class="section-gap">
     <template #header><span>检测参数</span></template>

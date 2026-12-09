@@ -18,9 +18,9 @@ defineProps({
     </section>
     <section class="preview-panel">
       <div class="panel-label">检测结果</div>
-      <div class="image-stage" v-loading="loading" element-loading-text="后端模拟检测中…">
+      <div class="image-stage" v-loading="loading" element-loading-text="后端检测中…">
         <svg v-if="result && imageUrl" :viewBox="`0 0 ${result.image_width} ${result.image_height}`"
-             preserveAspectRatio="xMidYMid meet" class="result-svg" role="img" aria-label="模拟检测结果图像">
+             preserveAspectRatio="xMidYMid meet" class="result-svg" role="img" :aria-label="result.mode === 'mock' ? '模拟检测结果图像' : '真实检测结果图像'">
           <image :href="imageUrl" :width="result.image_width" :height="result.image_height" />
           <g v-for="(det, index) in result.detections" :key="index">
             <rect :x="det.bbox[0]" :y="det.bbox[1]" :width="det.bbox[2] - det.bbox[0]"
@@ -39,6 +39,6 @@ defineProps({
     </section>
   </div>
   <p v-if="result" class="mock-note" role="status">
-    模拟检测结果，非真实模型推理<span v-if="result.target_count === 0">；本次模拟返回无检测目标</span>。
+    {{ result.mode === 'mock' ? '模拟检测结果，非真实模型推理' : '真实模型推理结果' }}<span v-if="result.target_count === 0">；未检测到目标</span>。
   </p>
 </template>

@@ -13,13 +13,20 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         config = settings or Settings.from_env()
-        if config.detector_backend != "mock":
+        if config.detector_backend == "mock":
+            detector = MockDetector()
+        elif config.detector_backend == "auxdet":
+            from app.detectors.auxdet_detector import AuxDetDetector
+            detector = AuxDetDetector(config)
+        else:
             raise RuntimeError(
-                "DETECTOR_BACKEND={!r} 尚未实现；S01 仅支持 mock，禁止自动降级为模拟模式。"
+                "DETECTOR_BACKEND={!r} 不支持；禁止自动降级为模拟模式。"
                 .format(config.detector_backend))
         application.state.settings = config
-        application.state.detector = MockDetector()
+        application.state.detector = detector
         yield
+        if hasattr(detector, 'close'):
+            detector.close()
 
     application = FastAPI(title="AuxDet 检测系统 API", version="0.1.0", lifespan=lifespan)
     application.include_router(router)
