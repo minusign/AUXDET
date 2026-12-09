@@ -39,15 +39,40 @@ system/
 │   ├── package-lock.json
 │   └── vite.config.js
 ├── scripts/smoke_test_auxdet.py
+├── scripts/start_wsl.sh            # WSL 真实模式本机启动及预检
+├── scripts/start_mock.sh           # Mac mock 模式本机启动
 ├── docs/S01-validation.md         # S01 历史验收记录
 ├── docs/S02-validation.md         # 已执行 WSL 对照及验收边界
 ├── docs/S03-validation.md         # 下载、大图和状态管理验收
 ├── docs/S04-validation.md         # SQLite 历史记录管理验收
+├── docs/S05-validation.md         # 最终部署及待 WSL 验收项目
+├── docs/demo-guide.md             # 答辩演示步骤
 ├── .gitignore
 └── .env.example
 ```
 
-## 安装和启动（Mac，两个终端）
+## 启动
+
+已准备好系统依赖后，Mac mock 演示可直接运行：
+
+```bash
+bash system/scripts/start_mock.sh
+```
+
+Windows WSL2 真实模式使用已存在的 AuxDet 算法环境及模型文件：
+
+```bash
+cd /home/user/projects/AUXDET
+bash system/scripts/start_wsl.sh
+```
+
+两个启动脚本只监听 `127.0.0.1`，均启动单 worker 后端和现有 Vue 前端，按 `Ctrl+C` 停止本脚本启动的服务。端口被占用时脚本提示并退出，不终止其他程序。WSL 脚本检查现有 `~/activate_auxdet.sh`、`~/envs/auxdet`、CUDA、四个模型文件和前端本地依赖；不安装依赖、不下载权重、不训练。真实推理失败时不会降级成 mock。真实模型按需在首次选中时加载。
+
+浏览器打开 `http://127.0.0.1:5173`，API 文档为 `http://127.0.0.1:8000/docs`。详细演示步骤见 [答辩演示说明](docs/demo-guide.md)。WSL 部署验收状态见 [S05-validation.md](docs/S05-validation.md)；脚本须在目标 WSL 环境实际执行后才能完成部署验收。
+
+## 手动启动与排错备用方式
+
+以下 Mac 命令用于首次建立独立系统开发环境；WSL 不执行此安装步骤，也不安装/升级 AuxDet 算法依赖。
 
 下面以仓库根目录为起点。系统环境与原算法环境分离，不修改根目录依赖。
 
@@ -64,7 +89,7 @@ python -m pip install -r requirements.txt
 
 后端要求 Python 3.9 或以上，本次实际用 Python 3.9.6 验证。不要在原 AuxDet 虚拟环境中执行上述安装。若只修改示例文件而未复制为 `.env`，仍默认使用 mock 模式。
 
-终端一，从仓库根目录启动后端：
+Mac 终端一，从仓库根目录启动后端：
 
 ```bash
 cd system/backend
@@ -72,7 +97,7 @@ source .venv/bin/activate
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --env-file ../.env
 ```
 
-终端二，从仓库根目录安装并启动前端：
+Mac 终端二，从仓库根目录准备并启动前端：
 
 ```bash
 cd system/frontend
