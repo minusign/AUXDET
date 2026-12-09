@@ -1,0 +1,39 @@
+"""Shared API contract. Bboxes use original-image pixel coordinates."""
+from typing import List, Literal, Optional, Tuple
+
+from pydantic import BaseModel, Field
+
+ModelId = Literal["baseline", "improved"]
+View = Literal["Air", "Land", "Space"]
+BandType = Literal["LWIR", "NIR", "SWIR"]
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    mode: Literal["mock"] = "mock"
+    real_inference_available: bool = False
+
+
+class ModelOption(BaseModel):
+    id: ModelId
+    name: str
+    real_model_loaded: bool = False
+
+
+class Detection(BaseModel):
+    bbox: Tuple[float, float, float, float]
+    score: float = Field(ge=0.0, le=1.0)
+    label: Literal["Target"] = "Target"
+
+
+class DetectResponse(BaseModel):
+    mode: Literal["mock"] = "mock"
+    message: str = "模拟检测结果，非真实模型推理"
+    model: ModelId
+    view: View
+    band_type: BandType
+    image_width: int
+    image_height: int
+    target_count: int
+    max_score: Optional[float]
+    detections: List[Detection]

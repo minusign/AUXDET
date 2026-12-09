@@ -1,0 +1,175 @@
+# AuxDet 检测系统 · S01
+
+基于元数据融合的红外小目标检测系统。本阶段提供 Vue 3 页面、FastAPI 接口和后端模拟检测，用于验证前后端通信，**没有加载或执行真实 AuxDet 模型**。
+
+## 目录
+
+```text
+system/
+├── backend/
+│   ├── app/
+│   │   ├── main.py                 # 应用创建、运行模式检查
+│   │   ├── config.py               # 配置与上传限制
+│   │   ├── schemas.py              # API 输入输出契约
+│   │   ├── api/routes.py           # 三个 API
+│   │   └── detectors/
+│   │       ├── base.py             # 后续真实检测器接入接口
+│   │       └── mock_detector.py    # 确定性模拟结果
+│   ├── tests/test_api.py
+│   ├── requirements.txt            # 固定版本的运行依赖
+│   ├── requirements-dev.txt        # 测试依赖
+│   └── requirements-dev.lock.txt   # 本次实际安装的完整依赖快照
+├── frontend/
+│   ├── src/
+│   │   ├── api/index.js            # 相对 /api 路径和统一错误处理
+│   │   ├── components/DetectionPreview.vue
+│   │   ├── layouts/SystemLayout.vue
+│   │   ├── router/index.js
+│   │   ├── views/                 # 图像检测、检测记录、实验结果
+│   │   ├── App.vue
+│   │   ├── main.js
+│   │   └── style.css
+│   ├── index.html
+│   ├── package.json
+│   ├── package-lock.json
+│   └── vite.config.js
+├── docs/S01-validation.md
+├── .gitignore
+└── .env.example
+```
+
+## 安装和启动（Mac，两个终端）
+
+下面以仓库根目录为起点。系统环境与原算法环境分离，不修改根目录依赖。
+
+首次安装后端：
+
+```bash
+cd system
+cp .env.example .env
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+后端要求 Python 3.9 或以上，本次实际用 Python 3.9.6 验证。不要在原 AuxDet 虚拟环境中执行上述安装。若只修改示例文件而未复制为 `.env`，仍默认使用 mock 模式。
+
+终端一，从仓库根目录启动后端：
+
+```bash
+cd system/backend
+source .venv/bin/activate
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --env-file ../.env
+```
+
+终端二，从仓库根目录安装并启动前端：
+
+```bash
+cd system/frontend
+npm ci
+npm run dev
+```
+
+打开 http://127.0.0.1:5173 。FastAPI 文档为 http://127.0.0.1:8000/docs 。前端开发端口固定为 5173；已占用时明确失败，不自动换端口。
+
+Node 要求 >=18，本次实际 Node 25.1.0 / npm 11.6.2。建议新环境使用仍受支持的 Node LTS。前端 `.env` 位于 `system/`，Vite 自动读取；后端通过 `--env-file` 读取。修改配置后重新启动服务。
+
+```dotenv
+DETECTOR_BACKEND=mock
+VITE_API_PROXY_TARGET=http://127.0.0.1:8000
+```
+
+只将 `VITE_` 前缀变量用于可公开的前端配置。浏览器只请求同源相对 `/api`，由 Vite 转发到后端，不需要在组件中配置服务器路径或跨域。
+
+生产构建：
+
+```bash
+cd system/frontend
+npm run build
+```
+
+产物为 `dist/`。S01 只验证开发代理；`npm run preview` 仅预览静态构建，未配置生产 API 反向代理，不作为完整部署方案。
+
+## 接口契约
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| GET | `/api/health` | `status=ok, mode=mock, real_inference_available=false` |
+| GET | `/api/models` | baseline / improved；`real_model_loaded=false` |
+| POST | `/api/detect` | multipart 文件上传与显式元数据校验 |
+
+`POST /api/detect` 字段：
+
+| 字段 | 允许值 |
+|---|---|
+| image | 可解码的 PNG / JPEG 文件，最多 20 MiB |
+| model | baseline / improved |
+| view | Air / Land / Space，必须提供 |
+| band_type | LWIR / NIR / SWIR，必须提供 |
+
+单边不超过 8192 像素，总像素不超过 16,000,000。不仅检查扩展名，还用 Pillow 验证文件格式并完整解码。错误返回 FastAPI 标准 `{"detail": ...}`：空/损坏文件 400，文件超限 413，不支持格式 415，参数缺失/非法或尺寸超限 422。
+
+```bash
+curl http://127.0.0.1:8000/api/health
+curl -X POST http://127.0.0.1:8000/api/detect \
+  -F 'image=@/absolute/path/example.png' \
+  -F 'model=improved' -F 'view=Space' -F 'band_type=NIR'
+```
+
+例如 640×400 图像的模拟响应：
+
+```json
+{
+  "mode": "mock",
+  "message": "模拟检测结果，非真实模型推理",
+  "model": "improved",
+  "view": "Space",
+  "band_type": "NIR",
+  "image_width": 640,
+  "image_height": 400,
+  "target_count": 1,
+  "max_score": 0.8,
+  "detections": [
+    {"bbox": [310, 190, 330, 210], "score": 0.8, "label": "Target"}
+  ]
+}
+```
+
+所有 bbox 使用 `[x1,y1,x2,y2]` 图像像素坐标，不 Resize。JPEG 按 EXIF 方向归正，返回归正后宽高，与现代浏览器显示方向一致。前端原图使用 `object-fit: contain`，结果 SVG 使用原图宽高作为 viewBox，两侧区域等大，等比例完整显示。
+
+MockDetector 不分析像素、不使用随机数。最短边 >=16 时，按宽高确定性生成中心框和固定模拟分数 0.8；最短边 <16 返回空数组，供验证无目标状态。两种模型使用同一模拟规则，平台/波段仅校验并回传，不据此宣称性能。数量与最高分由实际 detections 计算，空结果最高分为 null。
+
+本阶段不持久化上传文件或检测结果；浏览器离开检测页/重置后释放图像 Object URL。框架处理 multipart 时可能使用临时文件，该行为不等于业务数据存储。20 MiB 业务限制在读取上传文件时执行，并非生产入口的请求体限流。
+
+## 测试
+
+```bash
+cd system/backend
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+```
+
+如需复用本次完整依赖版本，可在独立新环境安装 `requirements-dev.lock.txt`；它是 Mac/Python3.9 实际快照，WSL 的 wheel 可用性仍需当地验证。前端使用 `npm ci` 复用 package-lock。实际执行记录和截图见 [S01-validation.md](docs/S01-validation.md)。
+
+## 完成范围与限制
+
+- 已完成三个页面、统一请求封装、真实健康检查、上传和元数据校验、后端模拟检测、等比例结果展示、离线实验表与图。
+- 默认改进模型；平台和波段必须选择。加载期间禁止重复提交，切换参数清除旧结果。断开后端会显示连接失败，模型列表可手动重试。
+- 检测记录为空；查询/查看/删除/分页未接数据库；下载按钮禁用。
+- 实验结果是用户提供的 WideIRSTD-Full 24 Epoch 离线数据，没有重新计算 AP50 或 Recall，也不提供单图 AP/准确率。
+- 未实现真实推理、数据库、登录、批量或视频检测、GPU 状态、生产部署；未连接 WSL 或算法服务器。
+- 当前前端构建有 >500 kB chunk 提示，构建成功；不影响本阶段开发联调。
+
+## 后续真实推理接入点（本阶段未实现）
+
+在 `backend/app/detectors/` 新增 `AuxDetDetector(Detector)`，实现 `detect(image, model, view, band_type) -> List[Detection]`，再于 `app/main.py` 的启动工厂中显式注册 `auxdet` 模式。真实算法仅在 WSL 的相应环境内加载；明确配置两套模型及权重路径，复用元数据与原图坐标契约，后续再校验正式检测流程。
+
+**现在设置 `DETECTOR_BACKEND=auxdet` 或任何不支持的模式会启动失败，绝不自动返回模拟结果。** 真实推理接入、持久化和下载属于后续阶段，S01 在此停止。
+
+## Git 与运行文件
+
+所有新增文件在 `system/`；算法源码、配置、权重与实验资料没有修改。开发分支 `feat/auxdet-system`，未自动提交或推送。
+
+`.gitignore` 排除 node_modules、dist、.venv、.env、Python缓存、SQLite、uploads/results、权重、datasets、backups 和本地截图。保留 `.env.example`、依赖清单及锁文件。不要执行 `git add .` 批量暂存。
