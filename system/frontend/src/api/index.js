@@ -29,14 +29,14 @@ export async function getModels() {
   return (await http.get('/models')).data
 }
 
-export async function detectImage({ image, model, view, bandType }) {
+export async function detectImage({ image, model, view, bandType }, signal) {
   const form = new FormData()
   form.append('image', image)
   form.append('model', model)
   form.append('view', view)
   form.append('band_type', bandType)
   // Browser sets the multipart boundary; do not set Content-Type manually.
-  return (await http.post('/detect', form)).data
+  return (await http.post('/detect', form, { signal })).data
 }
 
 export function errorMessage(error) {

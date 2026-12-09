@@ -2,7 +2,20 @@
 
 ## 当前状态
 
-代码已实现；Mac 已完成 mock 和轻量替身测试，**真实权重加载、CUDA、数据集单图对照及浏览器真实推理均未在 WSL 执行**。不得将替身测试视为真实模型验收。没有更改算法源码、训练配置、权重或数据。
+S01/S02 核心验收已完成。以下 WSL 结果由用户实际执行并提供，区别于 Mac mock/轻量替身测试；本轮 Mac 未执行真实 CUDA 推理。没有更改算法源码、训练配置、权重或数据。
+
+## 用户已执行的 WSL 验收
+
+验证目录：`work_dirs/deployment_smoke/s02_VJURSovc`。图像 `05695.png`，平台 `Space`，波段 `NIR`。
+
+| 模型 | 预测框数 | same_count | max_abs_difference | allclose | valid_coordinates |
+|---|---:|---|---:|---|---|
+| baseline | 8 | True | 0.0 | True | True |
+| improved | 3 | True | 0.0 | True | True |
+
+两个模型的系统适配器与原验证 pipeline 在该样本上输出完全一致。Windows 浏览器已展示 improved 对 `00100.png` 的真实结果：原图 256×256，Air/LWIR，两个框，显示分数约 0.92、0.93。
+
+验收范围仅限以上样本及已执行流程，不能推广到所有图像/格式；预测框数量减少不能直接解释为误检减少。HTTP 结果文件已生成，但完整内容尚未提供，本记录不填写其具体状态码、框数或耗时。
 
 ## 已审计的源码路径
 
@@ -28,36 +41,16 @@
 
 `system/backend/.venv/bin/python` 为 Python 3.9.6；`python -m unittest discover -s tests -v` 通过 12 项（S01 的 9 项 + 3 项适配器替身测试）。后者覆盖权重缺失、路径、元数据、严格 forward 形参、模型切换、空结果和 API 错误；不能证明真实框或 CUDA 正确。`npm run build` 通过，有既存大包体积提示。没有导入真实 torch/mmcv/mmdet，未访问 WSL。Mac mock 启动见 README。
 
-## WSL 独立环境准备（以下均为待用户执行，不自动安装）
+## WSL 已有环境
 
-优先从未经重定位的 conda-pack 原始归档恢复。先检查文件和确认新目录不存在或为空；不要覆盖已有环境：
-
-```bash
-ls -lh ~/auxdet_migration/auxdet_env.tar.gz
-ls -ld ~/envs/auxdet ~/envs/auxdet-system 2>/dev/null
-mkdir -p ~/envs/auxdet-system
-# 仅在确认 auxdet-system 为空且归档确实是原始 conda-pack 时执行：
-tar -xzf ~/auxdet_migration/auxdet_env.tar.gz -C ~/envs/auxdet-system
-source ~/envs/auxdet-system/bin/activate
-conda-unpack
-python -V
-python -m pip show torch torchvision mmcv mmengine fastapi pydantic Pillow uvicorn python-multipart
-python -m pip check
-```
-
-**不要复制已经重定位过的 Conda 目录**。如果没有原始备份或新环境不能恢复，暂停并先确定兼容依赖方案，不修改原 `~/envs/auxdet`。备份还原后须设置原 `~/activate_auxdet.sh` 中必要的 CUDA 动态库路径和 `PYTHONPATH`，但该脚本可能激活原环境：先查看它的内容，确保最终 `which python` 指向 `~/envs/auxdet-system/bin/python`，且 CUDA 环境变量仍存在，不能盲目 source 后假设环境正确。
-
-先审查依赖解析计划；不要 `pip install -U` 算法环境。下面只进行预览，pip 必须支持 `--dry-run`：
+继续使用已有 `~/envs/auxdet` 及 RTX 4060 Laptop GPU。S02 已完成环境准备，本阶段不新建环境、不重复备份、不安装依赖。若已有 `~/activate_auxdet.sh`，沿用它设置 CUDA 库路径；确认最终 Python 来自原环境：
 
 ```bash
-cd /home/user/projects/AUXDET
+source ~/activate_auxdet.sh
 which python
-python -m pip --version
-python -m pip install --dry-run -r system/backend/requirements.txt
-python -m pip check
+python -V
+# 预期 Python 位于 ~/envs/auxdet；不要切换到新建环境。
 ```
-
-检查计划中不得替换或升级 torch、torchvision、mmcv、mmengine、CUDA 相关包，也需审查已有依赖（包括可能的 pydantic 约束）。若有冲突或 dry-run 不可用，先另行评估，不要强行安装。**只有人工确认无冲突**后，才在克隆环境执行 `python -m pip install -r system/backend/requirements.txt`，随后 `python -m pip check` 并重新核对上述核心包版本。FastAPI 0.115.12 / Pydantic 2.11.7 / Pillow 11.3.0 的 Mac 测试不能证明 WSL 算法环境兼容。
 
 ## WSL 配置和启动
 
@@ -75,7 +68,7 @@ cd system/backend
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --env-file ../.env
 ```
 
-使用独立环境 Python；不要直接暴露到公网。首次检测请求可能因模型加载比 mock 慢。切换模型会释放前一个；显存不足返回明确错误。前端开发启动方式见 README，前端与后端需要位于能访问该代理地址的环境。
+使用已有 `~/envs/auxdet` 的 Python；不要直接暴露到公网。首次检测请求可能因模型加载比 mock 慢。切换模型会释放前一个；显存不足返回明确错误。前端开发启动方式见 README，前端与后端需要位于能访问该代理地址的环境。
 
 ## 单图真实验证及同图对照
 
@@ -129,4 +122,4 @@ curl -X POST http://127.0.0.1:8000/api/detect \
   -F 'view=<真实 view>' -F 'band_type=<真实 band_type>'
 ```
 
-再实际测试连续请求复用、两模型切换、空输出、GPU 不可用/权重缺失及浏览器框方向，核查 Quality 分数与原始验证结果。无任何一项 WSL 操作已由本次 Mac 开发执行。
+以上命令保留为复核流程，不代表所有异常及格式均已验收。后续补测连续请求复用、两模型切换、空输出、GPU 不可用/权重缺失及不同 EXIF 方向；HTTP 完整结果待提供。S03 新增交互的 WSL 验收见 [S03-validation.md](S03-validation.md)。

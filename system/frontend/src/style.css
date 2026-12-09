@@ -50,3 +50,9 @@ p { line-height: 1.7; }
   .stat-grid { grid-template-columns: 1fr; gap: 16px; }
   .stat-grid > div { border: 0; padding: 0; }
 }
+
+.image-preview-button { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.image-preview-button:focus-visible { outline: 2px solid #409EFF; outline-offset: -2px; }
+.large-image-stage { height: 68vh; display: flex; align-items: center; justify-content: center; background: #fafafa; overflow: hidden; }
+.large-image-stage img { width: 100%; height: 100%; object-fit: contain; }
+.image-dialog { max-width: 1200px; max-height: 90vh; overflow: auto; }

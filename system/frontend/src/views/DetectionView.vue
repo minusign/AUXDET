@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import DetectionPreview from '../components/DetectionPreview.vue'
+import { downloadBlob, loadDisplayImage, resultFilename, resultPng } from '../utils/detectionDrawing'
 import { backend, checkHealth, detectImage, errorMessage, getModels } from '../api'
 
 const form = reactive({ model: 'improved', view: '', bandType: '' })
@@ -10,27 +11,46 @@ const options = ref([])
 const file = ref(null)
 const imageUrl = ref('')
 const fileList = ref([])
+const decodedImage = shallowRef(null)
+const decoding = ref(false)
+const downloading = ref(false)
 const result = ref(null)
 const error = ref('')
 const loading = ref(false)
 const modelError = ref('')
-const canSubmit = computed(() => file.value && form.view && form.bandType &&
-  options.value.some((m) => m.id === form.model) && !loading.value)
+const canSubmit = computed(() => file.value && decodedImage.value && !decoding.value && form.view && form.bandType &&
+  options.value.some((m) => m.id === form.model) && !loading.value && !downloading.value)
 let active = true
-watch(() => [form.model, form.view, form.bandType], () => { result.value = null; error.value = '' })
+let revision = 0
+let requestController = null
+const canDownload = computed(() => result.value && decodedImage.value && !loading.value && !downloading.value)
+
+function invalidate() {
+  revision += 1
+  requestController?.abort()
+  requestController = null
+  loading.value = false
+  downloading.value = false
+  result.value = null
+  error.value = ''
+}
+watch(() => [form.model, form.view, form.bandType], invalidate, { flush: 'sync' })
 
 async function loadModels() {
   modelError.value = ''
   try {
-    options.value = await getModels()
+    const models = await getModels()
+    if (active) options.value = models
   } catch (e) {
-    modelError.value = errorMessage(e)
-    options.value = []
+    if (active) { modelError.value = errorMessage(e); options.value = [] }
   }
 }
 onMounted(loadModels)
 
 function clearImage() {
+  invalidate()
+  decodedImage.value = null
+  decoding.value = false
   if (imageUrl.value) URL.revokeObjectURL(imageUrl.value)
   imageUrl.value = ''
   file.value = null
@@ -38,7 +58,7 @@ function clearImage() {
   result.value = null
 }
 
-function chooseImage(upload) {
+async function chooseImage(upload) {
   clearImage()
   error.value = ''
   const raw = upload.raw
@@ -53,13 +73,30 @@ function chooseImage(upload) {
   file.value = raw
   fileList.value = [upload]
   imageUrl.value = URL.createObjectURL(raw)
+  const currentUrl = imageUrl.value
+  decoding.value = true
+  try {
+    const image = await loadDisplayImage(currentUrl)
+    if (!active || currentUrl !== imageUrl.value) return
+    if (Math.max(image.naturalWidth, image.naturalHeight) > 8192 || image.naturalWidth * image.naturalHeight > 16000000) {
+      throw new Error('图像尺寸超限：单边最多 8192 像素，总像素最多 1600 万。')
+    }
+    decodedImage.value = image
+  } catch (e) {
+    if (!active || currentUrl !== imageUrl.value) return
+    clearImage()
+    error.value = e.message
+  } finally {
+    if (currentUrl === imageUrl.value) decoding.value = false
+  }
 }
 
 function reset() {
-  if (loading.value) return
   clearImage()
   Object.assign(form, { model: 'improved', view: '', bandType: '' })
   error.value = ''
+  modelError.value = ''
+  if (!options.value.length) loadModels()
 }
 
 async function submit() {
@@ -67,20 +104,42 @@ async function submit() {
   loading.value = true
   error.value = ''
   result.value = null
+  const current = ++revision
+  requestController = new AbortController()
+  const parameters = { image: file.value, ...form }
   try {
-    const response = await detectImage({ image: file.value, ...form })
+    const response = await detectImage(parameters, requestController.signal)
     if (!['mock', 'auxdet'].includes(response.mode) || !Array.isArray(response.detections)) {
       throw new Error('检测结果的运行模式或格式无效。')
+    }
+    if (!active || current !== revision) return
+    if (response.model !== parameters.model || response.view !== parameters.view || response.band_type !== parameters.bandType ||
+        response.image_width !== decodedImage.value?.naturalWidth || response.image_height !== decodedImage.value?.naturalHeight) {
+      throw new Error('检测响应与当前图像或参数不一致，请重新检测。')
     }
     if (active) {
       result.value = response
       ElMessage.success(response.mode === 'mock' ? '模拟检测完成' : '真实模型检测完成')
     }
   } catch (e) {
-    if (active) error.value = e.message?.includes('格式无效') ? e.message : errorMessage(e)
+    if (active && current === revision) error.value = e.message?.includes('格式无效') || e.message?.includes('不一致') ? e.message : errorMessage(e)
   } finally {
-    if (active) loading.value = false
-    checkHealth()
+    if (active && current === revision) { loading.value = false; requestController = null; checkHealth() }
+  }
+}
+async function download() {
+  if (!canDownload.value) return
+  downloading.value = true
+  const current = revision
+  const response = result.value
+  const name = resultFilename(file.value.name, response)
+  try {
+    const blob = await resultPng(decodedImage.value, response)
+    if (active && current === revision) downloadBlob(blob, name)
+  } catch (e) {
+    if (active && current === revision) ElMessage.error(`下载失败：${e.message}`)
+  } finally {
+    if (active && current === revision) downloading.value = false
   }
 }
 onBeforeUnmount(() => { active = false; clearImage() })
@@ -92,11 +151,11 @@ onBeforeUnmount(() => { active = false; clearImage() })
             type="warning" show-icon :closable="false" class="section-gap" />
   <el-card shadow="never" class="section-gap">
     <template #header><span>检测参数</span></template>
-    <el-form label-width="92px" :disabled="loading" @submit.prevent="submit">
+    <el-form label-width="92px" @submit.prevent="submit">
       <el-form-item label="上传图像" required>
         <el-upload :auto-upload="false" accept=".png,.jpg,.jpeg" :show-file-list="true"
                    :file-list="fileList" :limit="1" :on-change="chooseImage" :on-remove="clearImage"
-                   :on-exceed="() => ElMessage.info('请先移除当前图像或点击重置。')" :disabled="loading">
+                   :on-exceed="(files) => chooseImage({ raw: files[0], name: files[0].name, uid: Date.now() })" :disabled="loading">
           <el-button :icon="UploadFilled" :disabled="loading">选择图像</el-button>
           <template #tip><div class="el-upload__tip">PNG / JPG / JPEG，最多 20 MB，单边最多 8192 像素、总像素最多 1600 万。</div></template>
         </el-upload>
@@ -109,19 +168,20 @@ onBeforeUnmount(() => { active = false; clearImage() })
           </el-select>
         </el-form-item>
         <el-form-item label="观测平台" required>
-          <el-select v-model="form.view" placeholder="请选择平台" aria-label="观测平台">
+          <el-select v-model="form.view" placeholder="请选择平台" aria-label="观测平台" :disabled="loading">
             <el-option v-for="v in ['Air', 'Land', 'Space']" :key="v" :value="v" :label="v" />
           </el-select>
         </el-form-item>
         <el-form-item label="红外波段" required>
-          <el-select v-model="form.bandType" placeholder="请选择波段" aria-label="红外波段">
+          <el-select v-model="form.bandType" placeholder="请选择波段" aria-label="红外波段" :disabled="loading">
             <el-option v-for="b in ['LWIR', 'NIR', 'SWIR']" :key="b" :value="b" :label="b" />
           </el-select>
         </el-form-item>
       </div>
       <el-form-item>
         <el-button type="primary" :loading="loading" :disabled="!canSubmit" @click="submit">开始检测</el-button>
-        <el-button :disabled="loading" @click="reset">重置</el-button>
+        <el-button @click="reset">重置</el-button>
+        <span v-if="decoding" class="muted">正在读取图像…</span>
       </el-form-item>
     </el-form>
     <el-alert v-if="modelError" :title="modelError" type="error" :closable="false" show-icon>
@@ -140,6 +200,6 @@ onBeforeUnmount(() => { active = false; clearImage() })
       <div><span>最高检测分数</span><strong>{{ result ? result.max_score === null ? '无' : result.max_score.toFixed(2) : '—' }}</strong></div>
       <div><span>原始图像尺寸</span><strong>{{ result ? `${result.image_width} × ${result.image_height}` : '—' }}</strong></div>
     </div>
-    <div class="download-row"><el-button disabled>下载检测结果</el-button><span class="muted">暂未接入，将在后续阶段实现</span></div>
+    <div class="download-row"><el-button :disabled="!canDownload" :loading="downloading" @click="download">下载检测结果</el-button><span class="muted">PNG · 原图像素尺寸<span v-if="result?.mode === 'mock'"> · 含 MOCK 标记</span></span></div>
   </el-card>
 </template>

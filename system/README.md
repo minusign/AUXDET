@@ -1,6 +1,6 @@
-# AuxDet 检测系统 · S02
+# AuxDet 检测系统 · S03
 
-基于元数据融合的红外小目标检测系统。支持模拟模式和真实模型按需加载适配代码。**真实模型尚未在 WSL 验证，也未在 Mac 加载或推理。**
+基于元数据融合的红外小目标检测系统。S01/S02 已完成框架及真实推理接入；S03 完善图像检测交互。用户已在 WSL 完成两个模型的指定样本对照和浏览器真实推理，范围见 [S02-validation.md](docs/S02-validation.md)。Mac 本轮仅执行 mock 验证，不能替代 WSL 真实推理。
 
 ## 目录
 
@@ -23,7 +23,9 @@ system/
 ├── frontend/
 │   ├── src/
 │   │   ├── api/index.js            # 相对 /api 路径和统一错误处理
-│   │   ├── components/DetectionPreview.vue
+│   │   ├── components/DetectionPreview.vue # 普通预览及大图弹窗
+│   │   ├── components/ResultImage.vue      # 共用 SVG 检测结果
+│   │   ├── utils/detectionDrawing.js       # 标签布局及原尺寸 PNG 导出
 │   │   ├── layouts/SystemLayout.vue
 │   │   ├── router/index.js
 │   │   ├── views/                 # 图像检测、检测记录、实验结果
@@ -36,7 +38,8 @@ system/
 │   └── vite.config.js
 ├── scripts/smoke_test_auxdet.py
 ├── docs/S01-validation.md         # S01 历史验收记录
-├── docs/S02-validation.md         # WSL 操作与待验证事项
+├── docs/S02-validation.md         # 已执行 WSL 对照及验收边界
+├── docs/S03-validation.md         # 下载、大图和状态管理验收
 ├── .gitignore
 └── .env.example
 ```
@@ -92,7 +95,7 @@ cd system/frontend
 npm run build
 ```
 
-产物为 `dist/`。S01 只验证开发代理；`npm run preview` 仅预览静态构建，未配置生产 API 反向代理，不作为完整部署方案。
+产物为 `dist/`。当前只验证开发代理；`npm run preview` 仅预览静态构建，未配置生产 API 反向代理，不作为完整部署方案。
 
 ## 接口契约
 
@@ -143,7 +146,7 @@ curl -X POST http://127.0.0.1:8000/api/detect \
 
 MockDetector 不分析像素、不使用随机数。最短边 >=16 时，按宽高确定性生成中心框和固定模拟分数 0.8；最短边 <16 返回空数组，供验证无目标状态。两种模型使用同一模拟规则，平台/波段仅校验并回传，不据此宣称性能。数量与最高分由实际 detections 计算，空结果最高分为 null。
 
-本阶段不持久化上传文件或检测结果；浏览器离开检测页/重置后释放图像 Object URL。框架处理 multipart 时可能使用临时文件，该行为不等于业务数据存储。20 MiB 业务限制在读取上传文件时执行，并非生产入口的请求体限流。
+本阶段不持久化上传文件或检测结果；浏览器重新上传、离开检测页或重置后释放图像 Object URL。框架处理 multipart 时可能使用临时文件，该行为不等于业务数据存储。20 MiB 业务限制在读取上传文件时执行，并非生产入口的请求体限流。
 
 ## 测试
 
@@ -154,15 +157,25 @@ python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
 
-如需复用本次完整依赖版本，可在独立新环境安装 `requirements-dev.lock.txt`；它是 Mac/Python3.9 实际快照，WSL 的 wheel 可用性仍需当地验证。前端使用 `npm ci` 复用 package-lock。实际执行记录和截图见 [S01-validation.md](docs/S01-validation.md)。
+如需复用本次完整依赖版本，可在独立新环境安装 `requirements-dev.lock.txt`；它是 Mac/Python3.9 实际快照，WSL 的 wheel 可用性仍需当地验证。前端使用 `npm ci` 复用 package-lock。S03 前端测试不需要安装新依赖：
+
+```bash
+cd system/frontend
+node --test tests/*.test.js
+npm run build
+```
+
+实际执行记录及截图见 [S03-validation.md](docs/S03-validation.md)，历史验收见 [S01-validation.md](docs/S01-validation.md)。
 
 ## 完成范围与限制
 
 - 已完成三个页面、统一请求封装、真实健康检查、上传和元数据校验、后端模拟检测、等比例结果展示、离线实验表与图。
 - 默认改进模型；平台和波段必须选择。加载期间禁止重复提交，切换参数清除旧结果。断开后端会显示连接失败，模型列表可手动重试。
-- 检测记录为空；查询/查看/删除/分页未接数据库；下载按钮禁用。
+- 图像检测支持原图及结果大图、PNG 下载。导出只含原尺寸图像、原检测框和两位小数分数；mock 文件名含 `_mock_`，图像含 `MOCK`。成功但无目标也可下载。
+- 重新上传、切换模型/平台/波段使旧结果失效；重置中止前端等待并清空结果，恢复改进模型，平台/波段必须重选。取消请求不保证取消后端已开始的 GPU 计算，但迟到响应不会写回。
+- 检测记录仍为空；查询/查看/删除/分页未接数据库，S04 未开发。
 - 实验结果是用户提供的 WideIRSTD-Full 24 Epoch 离线数据，没有重新计算 AP50 或 Recall，也不提供单图 AP/准确率。
-- 真实推理适配代码已经编写，WSL 验证尚未执行；数据库、登录、批量或视频检测、生产部署未实现。
+- 真实推理指定样本已由用户在 WSL 验证；S03 下载和弹窗的真实模式仍需 WSL 后续验收。数据库、登录、批量或视频检测、生产部署未实现。
 - 当前前端构建有 >500 kB chunk 提示，构建成功；不影响本阶段开发联调。
 
 ## 真实推理模式及 WSL 部署
@@ -170,6 +183,8 @@ python -m unittest discover -s tests -v
 `AuxDetDetector` 按配置按需加载单个 checkpoint，切换时释放旧模型；互斥锁覆盖加载、切换与推理。原配置验证 pipeline 的图像读取替换为内存 BGR 输入，去除 GT 加载，保留 Resize 和 PackDetInputs；data_preprocessor 只执行一次。推理输出不额外缩放、筛选或融合 Quality 分数。详见 [S02 验证和 WSL 操作](docs/S02-validation.md)。
 
 真实模式要求 `DETECTOR_BACKEND=auxdet`、`AUXDET_ROOT` 和可用的 CUDA 算法环境；缺少配置、权重、依赖或显存时会明确报错，绝不自动返回模拟结果。两套模型文件路径可以通过 `.env.example` 中的变量覆盖。健康检查的 `real_inference_available` 表示 GPU 可用且模型已加载，不代表实际预测已经验证。
+
+WSL 继续使用已有 `~/envs/auxdet` 和 RTX 4060 Laptop GPU，不新建算法环境、不重复备份、不重新安装依赖。按现有激活脚本设置 CUDA 库路径及 `PYTHONPATH`。
 
 ## Git 与运行文件
 
