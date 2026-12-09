@@ -1,6 +1,7 @@
 """Small S01 API suite; Python unittest, no algorithm packages required."""
 from dataclasses import replace
 from io import BytesIO
+from tempfile import TemporaryDirectory
 import sys
 import unittest
 
@@ -19,7 +20,9 @@ def png(size=(320, 180), kind="PNG"):
 
 class TestAPI(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(create_app(Settings()))
+        self.runtime = TemporaryDirectory()
+        self.addCleanup(self.runtime.cleanup)
+        self.client = TestClient(create_app(replace(Settings(), runtime_root=self.runtime.name)))
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
@@ -39,8 +42,11 @@ class TestAPI(unittest.TestCase):
     def test_valid_deterministic_original_coordinates(self):
         one, two = self.upload(), self.upload()
         self.assertEqual(one.status_code, 200)
-        self.assertEqual(one.json(), two.json())
         data = one.json()
+        repeated = two.json()
+        self.assertNotEqual(data['record_id'], repeated['record_id'])
+        self.assertEqual({k: v for k, v in data.items() if k != 'record_id'},
+                         {k: v for k, v in repeated.items() if k != 'record_id'})
         self.assertEqual((data["image_width"], data["image_height"]), (320, 180))
         self.assertEqual(data["mode"], "mock")
         self.assertEqual(data["target_count"], len(data["detections"]))

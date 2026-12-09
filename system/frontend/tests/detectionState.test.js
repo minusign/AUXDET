@@ -35,7 +35,8 @@ async function harness() {
   return { ...state, pending, revoked, calls, downloads, cleanup: () => cleanup() }
 }
 const response = (detections = []) => ({ mode: 'auxdet', model: 'improved', view: 'Space', band_type: 'NIR',
-  image_width: 640, image_height: 400, detections, target_count: detections.length, max_score: null })
+  record_id: 'a'.repeat(32), image_width: 640, image_height: 400, detections,
+  target_count: detections.length, max_score: null })
 
 test('empty success remains downloadable; metadata changes invalidate predictions', async () => {
   const s = await harness()

@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from app.api.routes import router
 from app.config import Settings
 from app.detectors.mock_detector import MockDetector
+from app.records import RecordStore
 
 
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
@@ -24,9 +25,12 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 .format(config.detector_backend))
         application.state.settings = config
         application.state.detector = detector
-        yield
-        if hasattr(detector, 'close'):
-            detector.close()
+        try:
+            application.state.records = RecordStore(config)
+            yield
+        finally:
+            if hasattr(detector, 'close'):
+                detector.close()
 
     application = FastAPI(title="AuxDet 检测系统 API", version="0.1.0", lifespan=lifespan)
     application.include_router(router)

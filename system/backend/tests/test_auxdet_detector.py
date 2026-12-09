@@ -38,7 +38,8 @@ class AdapterTests(TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         (self.root / 'mmdet').mkdir()
-        self.settings = replace(Settings(), detector_backend='auxdet', auxdet_root=str(self.root))
+        self.settings = replace(Settings(), detector_backend='auxdet', auxdet_root=str(self.root),
+                                 runtime_root=str(self.root / 'runtime'))
         self.detector = AuxDetDetector(self.settings)
 
     def test_paths_missing_files_and_invalid_metadata(self):

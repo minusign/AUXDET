@@ -3,11 +3,13 @@ import warnings
 from io import BytesIO
 from typing import List
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Path, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.schemas import (BandType, DetectResponse, HealthResponse,
-                         ModelId, ModelOption, View)
+                         ModelId, ModelOption, RecordDetail, RecordPage, View)
+from app.records import RecordNotFound, StorageError
 
 router = APIRouter(prefix="/api")
 
@@ -74,12 +76,56 @@ def detect(request: Request, image: UploadFile = File(...),
             detections = request.app.state.detector.detect(decoded, model, view, band_type)
         except RuntimeError as exc:
             raise HTTPException(503, str(exc)) from exc
-    finally:
-        decoded.close()
-    mode = settings.detector_backend
-    return DetectResponse(mode=mode, message='模拟检测结果，非真实模型推理' if mode == 'mock' else '真实模型推理结果',
+        mode = settings.detector_backend
+        result = DetectResponse(mode=mode, message='模拟检测结果，非真实模型推理' if mode == 'mock' else '真实模型推理结果',
                           model=model, view=view, band_type=band_type,
                           image_width=width, image_height=height,
                           target_count=len(detections),
                           max_score=max((d.score for d in detections), default=None),
                           detections=detections)
+        try:
+            result.record_id = request.app.state.records.save(decoded, image.filename or 'image', result)
+        except StorageError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        return result
+    finally:
+        decoded.close()
+
+
+def record_error(exc):
+    return HTTPException(404 if isinstance(exc, RecordNotFound) else 500, str(exc))
+
+
+@router.get('/records', response_model=RecordPage)
+def records(request: Request, keyword: str = Query('', max_length=255),
+            page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100)):
+    try:
+        return request.app.state.records.list(keyword, page, page_size)
+    except StorageError as exc:
+        raise record_error(exc) from exc
+
+
+@router.get('/records/{record_id}', response_model=RecordDetail)
+def record_detail(request: Request, record_id: str = Path(..., pattern=r'^[0-9a-f]{32}$')):
+    try:
+        return request.app.state.records.get(record_id)
+    except (RecordNotFound, StorageError) as exc:
+        raise record_error(exc) from exc
+
+
+@router.get('/records/{record_id}/image')
+def record_image(request: Request, record_id: str = Path(..., pattern=r'^[0-9a-f]{32}$')):
+    try:
+        path = request.app.state.records.image_path(record_id)
+        return FileResponse(path, media_type='image/png', headers={'Cache-Control': 'no-store'})
+    except (RecordNotFound, StorageError) as exc:
+        raise record_error(exc) from exc
+
+
+@router.delete('/records/{record_id}', status_code=204)
+def delete_record(request: Request, record_id: str = Path(..., pattern=r'^[0-9a-f]{32}$')):
+    try:
+        request.app.state.records.delete(record_id)
+        return Response(status_code=204)
+    except (RecordNotFound, StorageError) as exc:
+        raise record_error(exc) from exc

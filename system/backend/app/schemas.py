@@ -40,3 +40,33 @@ class DetectResponse(BaseModel):
     target_count: int
     max_score: Optional[float]
     detections: List[Detection]
+    record_id: Optional[str] = None
+
+
+class RecordSummary(BaseModel):
+    record_id: str
+    original_filename: str
+    model: ModelId
+    mode: Literal["mock", "auxdet"]
+    view: View
+    band_type: BandType
+    image_width: int
+    image_height: int
+    target_count: int
+    max_score: Optional[float]
+    created_at: str
+    image_url: str
+
+
+class RecordDetail(DetectResponse):
+    original_filename: str
+    created_at: str
+    image_url: str
+
+
+class RecordPage(BaseModel):
+    items: List[RecordSummary]
+    total: int
+    page: int
+    page_size: int
+    mode: Literal["mock", "auxdet"]

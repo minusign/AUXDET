@@ -119,7 +119,7 @@ async function submit() {
     }
     if (active) {
       result.value = response
-      ElMessage.success(response.mode === 'mock' ? '模拟检测完成' : '真实模型检测完成')
+      ElMessage.success((response.mode === 'mock' ? '模拟检测完成' : '真实模型检测完成') + (response.record_id ? '，历史记录已保存' : ''))
     }
   } catch (e) {
     if (active && current === revision) error.value = e.message?.includes('格式无效') || e.message?.includes('不一致') ? e.message : errorMessage(e)

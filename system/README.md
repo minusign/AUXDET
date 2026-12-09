@@ -1,4 +1,4 @@
-# AuxDet 检测系统 · S03
+# AuxDet 检测系统 · S04
 
 基于元数据融合的红外小目标检测系统。S01/S02 已完成框架及真实推理接入；S03 完善图像检测交互。用户已在 WSL 完成两个模型的指定样本对照和浏览器真实推理，范围见 [S02-validation.md](docs/S02-validation.md)。Mac 本轮仅执行 mock 验证，不能替代 WSL 真实推理。
 
@@ -9,14 +9,16 @@ system/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py                 # 应用创建、运行模式检查
-│   │   ├── config.py               # 配置与上传限制
+│   │   ├── config.py               # 配置、上传限制及运行目录
+│   │   ├── records.py              # sqlite3 持久化及图片文件
 │   │   ├── schemas.py              # API 输入输出契约
-│   │   ├── api/routes.py           # 三个 API
+│   │   ├── api/routes.py           # 系统 API
 │   │   └── detectors/
 │   │       ├── base.py             # 检测器接口
 │   │       ├── mock_detector.py    # 确定性模拟结果
 │   │       └── auxdet_detector.py  # 真实模型适配器
 │   ├── tests/test_api.py
+│   ├── tests/test_records.py
 │   ├── requirements.txt            # 固定版本的运行依赖
 │   ├── requirements-dev.txt        # 测试依赖
 │   └── requirements-dev.lock.txt   # 本次实际安装的完整依赖快照
@@ -40,6 +42,7 @@ system/
 ├── docs/S01-validation.md         # S01 历史验收记录
 ├── docs/S02-validation.md         # 已执行 WSL 对照及验收边界
 ├── docs/S03-validation.md         # 下载、大图和状态管理验收
+├── docs/S04-validation.md         # SQLite 历史记录管理验收
 ├── .gitignore
 └── .env.example
 ```
@@ -103,7 +106,11 @@ npm run build
 |---|---|---|
 | GET | `/api/health` | 运行模式；真实模式下区分 GPU 可用性和已加载模型 |
 | GET | `/api/models` | baseline / improved；真实模式报告文件存在与实际加载状态 |
-| POST | `/api/detect` | multipart 文件上传与显式元数据校验 |
+| POST | `/api/detect` | multipart 文件上传、显式元数据校验及成功后保存历史记录，响应含 `record_id` |
+| GET | `/api/records?keyword=&page=1&page_size=10` | 当前 mock/auxdet 模式的文件名查询和分页列表 |
+| GET | `/api/records/{record_id}` | 完整历史检测结果与元数据 |
+| GET | `/api/records/{record_id}/image` | 历史原图 PNG |
+| DELETE | `/api/records/{record_id}` | 删除一条记录及系统保存的图片（204） |
 
 `POST /api/detect` 字段：
 
@@ -146,7 +153,7 @@ curl -X POST http://127.0.0.1:8000/api/detect \
 
 MockDetector 不分析像素、不使用随机数。最短边 >=16 时，按宽高确定性生成中心框和固定模拟分数 0.8；最短边 <16 返回空数组，供验证无目标状态。两种模型使用同一模拟规则，平台/波段仅校验并回传，不据此宣称性能。数量与最高分由实际 detections 计算，空结果最高分为 null。
 
-本阶段不持久化上传文件或检测结果；浏览器重新上传、离开检测页或重置后释放图像 Object URL。框架处理 multipart 时可能使用临时文件，该行为不等于业务数据存储。20 MiB 业务限制在读取上传文件时执行，并非生产入口的请求体限流。
+本阶段上传图像会按模式持久化，检测结果与 SQLite 历史记录绑定；普通检测页仍在重新上传、离开或重置时释放浏览器 Object URL。历史数据不在仓库、`data_root` 或论文 `work_dirs` 中。框架处理 multipart 时可能使用临时文件，该行为不等于业务数据存储。20 MiB 业务限制在读取上传文件时执行，并非生产入口的请求体限流。
 
 ## 测试
 
@@ -157,7 +164,7 @@ python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
 
-如需复用本次完整依赖版本，可在独立新环境安装 `requirements-dev.lock.txt`；它是 Mac/Python3.9 实际快照，WSL 的 wheel 可用性仍需当地验证。前端使用 `npm ci` 复用 package-lock。S03 前端测试不需要安装新依赖：
+如需复用本次完整依赖版本，可在独立新环境安装 `requirements-dev.lock.txt`；它是 Mac/Python3.9 实际快照，WSL 的 wheel 可用性仍需当地验证。前端使用 `npm ci` 复用 package-lock。S03/S04 前端测试不需要安装新依赖：
 
 ```bash
 cd system/frontend
@@ -165,7 +172,13 @@ node --test tests/*.test.js
 npm run build
 ```
 
-实际执行记录及截图见 [S03-validation.md](docs/S03-validation.md)，历史验收见 [S01-validation.md](docs/S01-validation.md)。
+实际执行记录及截图见 [S03-validation.md](docs/S03-validation.md) 和 [S04-validation.md](docs/S04-validation.md)，历史验收见 [S01-validation.md](docs/S01-validation.md)。
+
+## 历史记录持久化
+
+每次检测成功（含零目标）时，把完整的原始 bbox/score/label、模型与运行模式、平台、波段、图像尺寸、目标数、最高分、原文件名和 UTC 时间写入 SQLite；图片保存为处理过 EXIF 方向的原图像素 PNG，不重新预处理或推理。图片先写临时文件再原子改名，数据库插入失败会尽力清理该文件；存储失败返回 HTTP 错误，不报告成功。
+
+默认运行目录相对 `system/` 解析，可用 `SYSTEM_RUNTIME_ROOT` 覆盖；最终按模式进入 `mock/` 或 `auxdet/`。目录在 `system/.gitignore` 中排除，禁止指向数据集和论文实验目录。SQLite 查询采用参数绑定，搜索按原文件名子串字面匹配；分页每页 1–100，前端默认 10。删除只接受记录 ID，通过数据库映射访问 UUID 文件名，不能传客户端路径。
 
 ## 完成范围与限制
 
@@ -173,7 +186,7 @@ npm run build
 - 默认改进模型；平台和波段必须选择。加载期间禁止重复提交，切换参数清除旧结果。断开后端会显示连接失败，模型列表可手动重试。
 - 图像检测支持原图及结果大图、PNG 下载。导出只含原尺寸图像、原检测框和两位小数分数；mock 文件名含 `_mock_`，图像含 `MOCK`。成功但无目标也可下载。
 - 重新上传、切换模型/平台/波段使旧结果失效；重置中止前端等待并清空结果，恢复改进模型，平台/波段必须重选。取消请求不保证取消后端已开始的 GPU 计算，但迟到响应不会写回。
-- 检测记录仍为空；查询/查看/删除/分页未接数据库，S04 未开发。
+- 检测记录使用 Python 标准库 sqlite3 和服务端 UUID 文件名；`system/runtime/mock/` 与 `system/runtime/auxdet/` 分开保存数据库及方向归正 PNG。查询分页、详情、原图读取和单条删除已实现。Mock 记录显式标记。详情参见 [S04 验收记录](docs/S04-validation.md)。
 - 实验结果是用户提供的 WideIRSTD-Full 24 Epoch 离线数据，没有重新计算 AP50 或 Recall，也不提供单图 AP/准确率。
 - 真实推理指定样本已由用户在 WSL 验证；S03 下载和弹窗的真实模式仍需 WSL 后续验收。数据库、登录、批量或视频检测、生产部署未实现。
 - 当前前端构建有 >500 kB chunk 提示，构建成功；不影响本阶段开发联调。
@@ -188,6 +201,6 @@ WSL 继续使用已有 `~/envs/auxdet` 和 RTX 4060 Laptop GPU，不新建算法
 
 ## Git 与运行文件
 
-所有新增文件在 `system/`；算法源码、配置、权重与实验资料没有修改。开发分支 `feat/auxdet-system`，未自动提交或推送。
+所有新增文件在 `system/`；算法源码、配置、权重与实验资料没有修改。运行数据库及图片被忽略，不纳入代码同步。开发分支 `feat/auxdet-system`，未自动提交或推送。
 
 `.gitignore` 排除 node_modules、dist、.venv、.env、Python缓存、SQLite、uploads/results、权重、datasets、backups 和本地截图。保留 `.env.example`、依赖清单及锁文件。不要执行 `git add .` 批量暂存。

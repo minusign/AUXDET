@@ -1,6 +1,9 @@
-"""Small environment configuration for the S01 backend."""
+"""System configuration; runtime storage is independent of the algorithm data."""
 import os
 from dataclasses import dataclass
+from pathlib import Path
+
+SYSTEM_ROOT = Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True)
@@ -15,6 +18,14 @@ class Settings:
     max_upload_bytes: int = 20 * 1024 * 1024
     max_image_side: int = 8192
     max_image_pixels: int = 16_000_000
+    runtime_root: str = "runtime"
+
+    @property
+    def storage_dir(self) -> Path:
+        if self.detector_backend not in ('mock', 'auxdet'):
+            raise ValueError('不支持的存储模式')
+        root = Path(self.runtime_root).expanduser()
+        return (root if root.is_absolute() else SYSTEM_ROOT / root).resolve() / self.detector_backend
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -22,6 +33,7 @@ class Settings:
         return cls(detector_backend=os.getenv("DETECTOR_BACKEND", "mock"),
                    auxdet_root=os.getenv("AUXDET_ROOT", ""),
                    device=os.getenv("DEVICE", defaults.device),
+                   runtime_root=os.getenv("SYSTEM_RUNTIME_ROOT", defaults.runtime_root),
                    baseline_config=os.getenv("BASELINE_CONFIG", defaults.baseline_config),
                    baseline_checkpoint=os.getenv("BASELINE_CHECKPOINT", defaults.baseline_checkpoint),
                    improved_config=os.getenv("IMPROVED_CONFIG", defaults.improved_config),

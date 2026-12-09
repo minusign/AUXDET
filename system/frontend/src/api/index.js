@@ -39,6 +39,26 @@ export async function detectImage({ image, model, view, bandType }, signal) {
   return (await http.post('/detect', form, { signal })).data
 }
 
+export async function getRecords({ keyword, page, pageSize }, signal) {
+  return (await http.get('/records', { params: { keyword, page, page_size: pageSize }, signal })).data
+}
+
+export async function getRecord(id, signal) {
+  return (await http.get(`/records/${encodeURIComponent(id)}`, { signal })).data
+}
+
+export async function getRecordImage(id, signal) {
+  return (await http.get(`/records/${encodeURIComponent(id)}/image`, { responseType: 'blob', signal })).data
+}
+
+export function recordImageUrl(id) {
+  return `/api/records/${encodeURIComponent(id)}/image`
+}
+
+export async function deleteRecord(id) {
+  await http.delete(`/records/${encodeURIComponent(id)}`)
+}
+
 export function errorMessage(error) {
   if (!error.response) return '无法连接后端，请确认 FastAPI 已启动并检查网络连接。'
   const detail = error.response.data?.detail

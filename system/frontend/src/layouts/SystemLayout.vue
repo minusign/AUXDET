@@ -23,7 +23,7 @@ const mode = computed(() => backend.status === 'connected'
         <el-menu-item index="/records"><el-icon><Tickets /></el-icon><span>检测记录</span></el-menu-item>
         <el-menu-item index="/experiments"><el-icon><DataAnalysis /></el-icon><span>实验结果</span></el-menu-item>
       </el-menu>
-      <div class="sidebar-note">本科毕业设计 · S02</div>
+      <div class="sidebar-note">本科毕业设计 · S04</div>
     </el-aside>
     <el-container class="workspace">
       <el-header height="60px" class="topbar">

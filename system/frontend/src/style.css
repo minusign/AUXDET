@@ -56,3 +56,5 @@ p { line-height: 1.7; }
 .large-image-stage { height: 68vh; display: flex; align-items: center; justify-content: center; background: #fafafa; overflow: hidden; }
 .large-image-stage img { width: 100%; height: 100%; object-fit: contain; }
 .image-dialog { max-width: 1200px; max-height: 90vh; overflow: auto; }
+.record-thumbnail { display: block; width: 80px; height: 56px; object-fit: contain; }
+.record-dialog { max-width: 1300px; max-height: 92vh; overflow: auto; }
